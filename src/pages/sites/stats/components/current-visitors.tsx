@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { BaseResponse } from "@utils/axios";
 import type { CurrentVisitors as CurrentVisitorsType, StatsRequest } from "@/pages/sites/types/interfaces";
 import { cn } from "@/lib/utils";
@@ -6,34 +6,53 @@ import { useTranslation } from "react-i18next";
 
 interface CurrentVisitorsProps {
   domain: string;
-  query: StatsRequest;
-  api: (dateRange: StatsRequest) => Promise<BaseResponse<CurrentVisitorsType>>;
+  api: (dateRange: StatsRequest, signal?: AbortSignal) => Promise<BaseResponse<CurrentVisitorsType>>;
 }
 
-export default function CurrentVisitors({ query, api }: CurrentVisitorsProps) {
+export default function CurrentVisitors({ api }: CurrentVisitorsProps) {
   const { t } = useTranslation();
   const [data, setData] = useState<CurrentVisitorsType | null>(null);
   const [pulse, setPulse] = useState(false);
 
-  const fetchData = useCallback(async () => {
-    try {
-      const result = await api(query);
-      if (result.data) {
-        setData(result.data);
-        setPulse(true);
-        setTimeout(() => setPulse(false), 1000);
-      }
-    } catch (error) {
-      console.error(error);
-    }
-  }, [api, query]);
-
   useEffect(() => {
-    fetchData();
-    // Poll every 30 seconds for realtime data
-    const interval = setInterval(fetchData, 30000);
-    return () => clearInterval(interval);
-  }, [fetchData]);
+    let controller: AbortController | undefined;
+    let timer: number;
+    let pulseTimer: number;
+    setData(null);
+    const poll = async () => {
+      if (document.hidden) return;
+      const request = new AbortController();
+      controller = request;
+      try {
+        const result = await api({ period: "realtime" }, request.signal);
+        if (!request.signal.aborted) {
+          setData(result.data);
+          setPulse(true);
+          window.clearTimeout(pulseTimer);
+          pulseTimer = window.setTimeout(() => setPulse(false), 1000);
+        }
+      } catch {
+        if (!request.signal.aborted) setData(null);
+      } finally {
+        if (!request.signal.aborted) timer = window.setTimeout(poll, 30000);
+      }
+    };
+    const stop = () => {
+      controller?.abort();
+      window.clearTimeout(timer);
+    };
+    const onVisibility = () => {
+      stop();
+      if (!document.hidden) void poll();
+    };
+    void poll();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      window.clearTimeout(pulseTimer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [api]);
 
   if (!data) return null;
 

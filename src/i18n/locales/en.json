@@ -663,7 +663,7 @@
       "dimensions": {
         "source": "Source",
         "referrer": "Referrer",
-        "medium": "Medium",
+        "channel": "Channel",
         "utmSource": "UTM Source",
         "utmMedium": "UTM Medium",
         "utmCampaign": "UTM Campaign",

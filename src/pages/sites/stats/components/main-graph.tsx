@@ -14,7 +14,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
-import type { BaseResponse } from "@utils/axios";
+import { useStatsRequest, type StatsApi } from "./use-stats-request";
+import StatsError from "./stats-error";
 import type { StatsRequest, MainGraphPoint, Interval } from "@/pages/sites/types/interfaces";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -25,13 +26,11 @@ interface MainGraphProps {
   query: StatsRequest;
   activeMetric: string;
   onMetricChange: (metric: string) => void;
-  api: (dateRange: StatsRequest) => Promise<BaseResponse<MainGraphPoint[]>>;
+  api: StatsApi<MainGraphPoint[]>;
 }
 
 export default function MainGraph({ query, activeMetric, onMetricChange, api }: MainGraphProps) {
   const { t } = useTranslation();
-  const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<MainGraphPoint[]>([]);
   const [intervalDropdownOpen, setIntervalDropdownOpen] = useState(false);
 
   const METRIC_OPTIONS = useMemo(() => [
@@ -104,38 +103,13 @@ export default function MainGraph({ query, activeMetric, onMetricChange, api }: 
     }
   }, [effectiveInterval, localInterval]);
 
-  // 获取时序数据，增加取消保护防止快速切换周期导致的异步乱序覆盖
-  useEffect(() => {
-    let isCancelled = false;
-    setLoading(true);
-
-    const request: StatsRequest = {
-      ...query,
-      interval: effectiveInterval,
-      metrics: currentMetric,
-    };
-
-    api(request)
-      .then((result) => {
-        if (!isCancelled && result?.data) {
-          setData(result.data);
-        }
-      })
-      .catch((error) => {
-        if (!isCancelled) {
-          console.error("Failed to fetch main-graph data:", error);
-        }
-      })
-      .finally(() => {
-        if (!isCancelled) {
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [api, query, effectiveInterval, currentMetric]);
+  const request = useMemo(() => ({
+    ...query,
+    interval: effectiveInterval,
+    metrics: currentMetric,
+  }), [query, effectiveInterval, currentMetric]);
+  const { data: points, loading, failed, retry } = useStatsRequest(api, request, query.refresh !== undefined);
+  const data = points ?? [];
 
   // Transform data for recharts: [{timestamp, metrics: {visitors, pageviews}}] → [{time, value, compareValue}]
   const compKey = `${currentMetric}_comparison`;
@@ -267,7 +241,7 @@ export default function MainGraph({ query, activeMetric, onMetricChange, api }: 
 
       {/* Graph */}
       <div className="px-3 pb-4">
-        {loading ? (
+        {failed ? <StatsError retry={retry} /> : loading ? (
           <Skeleton className="h-[300px] w-full rounded-xl" />
         ) : (
           <div className="h-[300px]">

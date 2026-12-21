@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import type { BaseResponse } from "@utils/axios";
+import { useStatsRequest, type StatsApi } from "./use-stats-request";
+import StatsError from "./stats-error";
 import type { StatsRequest, BreakdownResponse } from "@/pages/sites/types/interfaces";
 import { Skeleton } from "@components/ui/skeleton";
 import BreakdownDetailDialog from "./breakdown-detail";
@@ -12,9 +13,10 @@ interface BreakdownTableProps {
   keyName: string;
   limit?: number;
   query: StatsRequest;
+  property?: string;
   setQuery: Dispatch<SetStateAction<StatsRequest>>;
   onAddFilter?: (dimension: string, operator: string, label: string, values: string[]) => void;
-  api: (dateRange: StatsRequest) => Promise<BaseResponse<BreakdownResponse>>;
+  api: StatsApi<BreakdownResponse>;
   exportApi?: (dateRange: StatsRequest) => Promise<Blob>;
   icon?: React.ReactNode;
 }
@@ -22,7 +24,8 @@ interface BreakdownTableProps {
 export default function BreakdownTable({
   title,
   limit = 50,
-  query,
+  query: baseQuery,
+  property,
   setQuery,
   onAddFilter,
   api,
@@ -32,31 +35,12 @@ export default function BreakdownTable({
   const INITIAL_DISPLAY = 9;
   const { domain } = useParams();
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<BreakdownResponse | null>(null);
+  const query = useMemo(() => property ? { ...baseQuery, property } : baseQuery, [baseQuery, property]);
+  const request = useMemo(() => ({ ...query, limit }), [query, limit]);
+  const { data, loading, failed, retry } = useStatsRequest(api, request, query.refresh !== undefined);
   const { t } = useTranslation();
   const [showMore, setShowMore] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
-
-  const fetchData = useCallback(async () => {
-    try {
-      setLoading(true);
-      const result = await api({ ...query, limit });
-      if (result.data) {
-        setData(result.data);
-      }
-    } catch (error) {
-      console.error(error);
-    } finally {
-      setLoading(false);
-    }
-  }, [api, query, limit]);
-
-  useEffect(() => {
-    if (query.refresh !== undefined) {
-      fetchData();
-    }
-  }, [fetchData, query.refresh]);
 
   const rows = data?.data || [];
   const columns = data?.columns || (rows.length > 0 ? Object.keys(rows[0]) : []);
@@ -132,7 +116,7 @@ export default function BreakdownTable({
         </div>
 
         {/* Content */}
-        {loading ? (
+        {failed ? <StatsError retry={retry} /> : loading ? (
           <div className="p-4 space-y-3">
             {Array.from({ length: 5 }).map((_, i) => (
               <div key={i} className="flex items-center justify-between">
@@ -170,7 +154,7 @@ export default function BreakdownTable({
                       <div className="min-w-0 flex-1 flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => handleFilterClick(keyValue)}
+                          onClick={() => handleFilterClick(String(row.filter_value ?? keyValue))}
                           className="text-xs sm:text-sm font-medium text-foreground/90 hover:text-primary truncate max-w-[220px] text-left transition-colors"
                           title={keyValue}
                         >
@@ -261,12 +245,16 @@ export default function BreakdownTable({
       {/* Detail Dialog */}
       <BreakdownDetailDialog
         open={detailOpen}
+        firstPage={limit === 50 ? data : null}
         onOpenChange={setDetailOpen}
         title={title}
         query={query}
         api={api}
         exportApi={exportApi}
-        onFilterClick={handleFilterClick}
+        onFilterClick={(value) => {
+          setDetailOpen(false);
+          handleFilterClick(value);
+        }}
       />
     </div>
   );

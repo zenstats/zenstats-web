@@ -39,7 +39,6 @@ import { useTranslation } from "react-i18next";
 import axios from "@utils/axios";
 
 const DEFAULT_METRICS = ["visitors", "events"];
-const PAGE_SIZE = 50;
 
 function filterColumnsWithData(columns: string[], data: Record<string, unknown>[]): string[] {
   return columns.filter((col) => data.some((row) => row[col] != null && row[col] !== ""));
@@ -55,7 +54,7 @@ interface FilterRow {
 interface CustomQueryProps {
   query: StatsRequest;
   domain: string;
-  queryV2Api: (req: QueryV2Request) => Promise<BaseResponse<QueryV2Response>>;
+  queryV2Api: (req: QueryV2Request, signal?: AbortSignal) => Promise<BaseResponse<QueryV2Response>>;
 }
 
 function generateId() {
@@ -394,121 +393,87 @@ export default function CustomQuery({ query: baseQuery, domain, queryV2Api }: Cu
     ];
   }, [filters]);
 
-  const lastQueryRef = useRef<{
-    property: string;
-    property2: string;
-    selectedMetrics: string[];
-    filtersArray: unknown | undefined;
-    resultType: "breakdown" | "aggregate";
-    limit: number;
-    offset: number;
-    orderByMetric: string;
-    orderByDir: "desc" | "asc";
-  } | null>(null);
+  const request: QueryV2Request = {
+    period: baseQuery.period || "p30",
+    from: baseQuery.from,
+    to: baseQuery.to,
+    date: baseQuery.date,
+    metrics: selectedMetrics,
+    dimensions: resultType === "breakdown" ? [property, property2].filter(Boolean) : [],
+    filters: buildFiltersArray(),
+    order_by: orderByMetric && orderByMetric !== "none" ? [[orderByMetric, orderByDir]] : undefined,
+    limit: Math.min(10000, Math.max(1, Math.trunc(limit))),
+    offset: 0,
+  };
+  const lastQueryRef = useRef<QueryV2Request | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  const pageSize = lastQueryRef.current?.limit ?? limit;
 
-  const buildV2Request = useCallback((overrides?: { offset?: number; limit?: number }): QueryV2Request => {
-    const last = lastQueryRef.current;
-    const filtersArray = last?.filtersArray ?? buildFiltersArray();
-    const metrics = last?.selectedMetrics ?? selectedMetrics;
-    // 多维 breakdown：主维度 + 可选第二维度
-    const dimensions = last?.resultType === "breakdown" && last?.property
-      ? [last.property, last.property2].filter(Boolean)
-      : [];
-    const orderBy: [string, string][] = [];
-    if (last?.orderByMetric && last.orderByMetric !== "none") {
-      orderBy.push([last.orderByMetric, last.orderByDir || "desc"]);
+  useEffect(() => {
+    lastQueryRef.current = null;
+    setHasExecuted(false);
+    setLoading(false);
+    setError(null);
+    setFormExpanded(true);
+    return () => pending.current?.abort();
+  }, [domain, baseQuery.period, baseQuery.date, baseQuery.from, baseQuery.to]);
+
+  const runQuery = useCallback(async (req: QueryV2Request) => {
+    lastQueryRef.current = req;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setLoading(true);
+    setHasExecuted(true);
+    setError(null);
+    setAggregateResult(null);
+    setResultData(null);
+    setResultColumns([]);
+    setHasMore(false);
+    setTotalRows(0);
+    const start = req.offset ?? 0;
+    setOffset(start);
+    try {
+      const { data } = await queryV2Api(req, controller.signal);
+      if (controller.signal.aborted) return;
+      if (data?.results) {
+        setAggregateResult(data.results);
+      } else {
+        const rows = (data?.data ?? []) as Record<string, unknown>[];
+        setResultData(rows);
+        if (rows.length) {
+          setResultColumns(filterColumnsWithData(data.columns ?? Object.keys(rows[0]), rows));
+        }
+        setTotalRows(data?.total_rows ?? rows.length);
+        setHasMore(data?.total_rows != null
+          ? start + rows.length < data.total_rows
+          : rows.length === req.limit);
+      }
+      setFormExpanded(false);
+    } catch (e) {
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
     }
+  }, [queryV2Api]);
 
-    return {
-      period: baseQuery.period,
-      from: baseQuery.from,
-      to: baseQuery.to,
-      date: baseQuery.date,
-      metrics,
-      dimensions,
-      filters: filtersArray,
-      order_by: orderBy.length > 0 ? orderBy : undefined,
-      limit: overrides?.limit ?? limit,
-      offset: overrides?.offset ?? offset,
-    };
-  }, [baseQuery, selectedMetrics, limit, offset, buildFiltersArray]);
+  useEffect(() => {
+    const last = lastQueryRef.current;
+    if (last) void runQuery(last);
+  }, [baseQuery.refresh, runQuery]);
 
-  const executeQuery = useCallback(async () => {
-    // 按 API 约束提前拦截非法指标/维度组合，给出清晰提示（避免后端 400/500）
+  const executeQuery = () => {
     if (hasMetricIssues) {
       setHasExecuted(true);
       setError(Object.values(metricIssues)[0]);
       return;
     }
-    setLoading(true);
-    setHasExecuted(true);
-    setError(null);
-    setOffset(0);
-    const filtersArray = buildFiltersArray();
-    lastQueryRef.current = {
-      property,
-      property2,
-      selectedMetrics,
-      filtersArray,
-      resultType,
-      limit: resultType === "breakdown" ? PAGE_SIZE : limit,
-      offset: 0,
-      orderByMetric,
-      orderByDir,
-    };
-    try {
-      const req = buildV2Request({ offset: 0, limit: resultType === "breakdown" ? PAGE_SIZE : limit });
-      const result = await queryV2Api(req);
-      const data = result.data;
-      if (resultType === "aggregate" && data?.results) {
-        setAggregateResult(data.results);
-        setResultData(null);
-        setHasMore(false);
-      } else if (data?.data) {
-        setResultData(data.data as Record<string, unknown>[]);
-        setAggregateResult(null);
-        if (data.data.length > 0) {
-          const cols = data.columns || Object.keys(data.data[0]);
-          setResultColumns(filterColumnsWithData(cols, data.data as Record<string, unknown>[]));
-        }
-        if (data.total_rows) setTotalRows(data.total_rows);
-        else setTotalRows(data.data.length);
-        setHasMore(data.data.length === PAGE_SIZE);
-      }
-      setFormExpanded(false);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [buildV2Request, property, selectedMetrics, limit, resultType, orderByMetric, orderByDir, queryV2Api, hasMetricIssues, metricIssues]);
-
-  const fetchPage = useCallback(async (newOffset: number) => {
-    const last = lastQueryRef.current;
-    if (!last) return;
-    setLoading(true);
-    try {
-      const req = buildV2Request({ offset: newOffset, limit: PAGE_SIZE });
-      const result = await queryV2Api(req);
-      const data = result.data;
-      if (data?.data) {
-        setResultData(data.data as Record<string, unknown>[]);
-        setOffset(newOffset);
-        if (data.data.length > 0) {
-          const cols = data.columns || Object.keys(data.data[0]);
-          setResultColumns(filterColumnsWithData(cols, data.data as Record<string, unknown>[]));
-        }
-        if (data.total_rows) setTotalRows(data.total_rows);
-        setHasMore(data.data.length === PAGE_SIZE);
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [buildV2Request, queryV2Api]);
+    void runQuery(request);
+  };
 
   const handleReset = () => {
+    pending.current?.abort();
+    setLoading(false);
     setProperty("event:name");
     setProperty2("");
     setSelectedMetrics(DEFAULT_METRICS);
@@ -529,13 +494,14 @@ export default function CustomQuery({ query: baseQuery, domain, queryV2Api }: Cu
   };
 
   const handlePageChange = (newOffset: number) => {
-    fetchPage(newOffset);
+    const last = lastQueryRef.current;
+    if (last) void runQuery({ ...last, offset: newOffset });
   };
 
   const handleExportCSV = async () => {
     if (!lastQueryRef.current) return;
     try {
-      const req = buildV2Request({ offset: 0, limit: 10000 });
+      const req = { ...lastQueryRef.current, offset: 0, limit: 10000 };
       const result = await queryV2Api(req);
       if (!result.data?.data) return;
       const data = result.data.data as Record<string, unknown>[];
@@ -556,7 +522,7 @@ export default function CustomQuery({ query: baseQuery, domain, queryV2Api }: Cu
       const d = baseQuery.date;
       const from = baseQuery.from, to = baseQuery.to;
       const datePart = from && to ? `${from}_${to}` : (d || new Date().toISOString().slice(0, 10));
-      link.download = `${domain}_${lastQueryRef.current.property}_${datePart}.csv`;
+      link.download = `${domain}_${req.dimensions?.[0] ?? "stats"}_${datePart}.csv`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -566,25 +532,7 @@ export default function CustomQuery({ query: baseQuery, domain, queryV2Api }: Cu
     }
   };
 
-  const queryPreview = useMemo(() => {
-    const filtersArray = buildFiltersArray();
-    const metrics = selectedMetrics;
-    const dimensions = resultType === "breakdown" ? [property] : [];
-    const orderBy: [string, string][] = [];
-    if (orderByMetric && orderByMetric !== "none") orderBy.push([orderByMetric, orderByDir]);
-    const body = JSON.stringify({
-      period: baseQuery.period || "p30",
-      from: baseQuery.from,
-      to: baseQuery.to,
-      date: baseQuery.date,
-      metrics,
-      dimensions,
-      filters: filtersArray,
-      order_by: orderBy.length > 0 ? orderBy : undefined,
-      limit: limit,
-    }, null, 2);
-    return { url: `/api/v2/query/${domain}`, body };
-  }, [domain, baseQuery, selectedMetrics, property, resultType, limit, orderByMetric, orderByDir, buildFiltersArray, filters]);
+  const queryPreview = { url: `/api/v2/query/${domain}`, body: JSON.stringify(request, null, 2) };
 
   return (
     <Card>
@@ -1004,14 +952,14 @@ export default function CustomQuery({ query: baseQuery, domain, queryV2Api }: Cu
             </div>
             {(offset > 0 || hasMore) && (
               <div className="flex items-center justify-center gap-3 mt-4 pt-3">
-                <Button variant="outline" size="sm" onClick={() => handlePageChange(offset - PAGE_SIZE)} disabled={offset <= 0 || loading} className="h-8 px-3 text-xs gap-1">
+                <Button variant="outline" size="sm" onClick={() => handlePageChange(offset - pageSize)} disabled={offset <= 0 || loading} className="h-8 px-3 text-xs gap-1">
                   <ChevronLeft className="h-3.5 w-3.5" />
                   {t('stats.customQuery.prev')}
                 </Button>
                 <span className="text-xs text-gray-500 min-w-[5rem] text-center tabular-nums">
                   {offset + 1}–{offset + resultData.length}
                 </span>
-                <Button variant="outline" size="sm" onClick={() => handlePageChange(offset + PAGE_SIZE)} disabled={loading || !hasMore} className="h-8 px-3 text-xs gap-1">
+                <Button variant="outline" size="sm" onClick={() => handlePageChange(offset + pageSize)} disabled={loading || !hasMore} className="h-8 px-3 text-xs gap-1">
                   {t('stats.customQuery.next')}
                   <ChevronRight className="h-3.5 w-3.5" />
                 </Button>

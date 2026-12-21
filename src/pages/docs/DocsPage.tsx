@@ -903,11 +903,11 @@ zenstats('Download', {
             <CodeBlock label={t("docs.labels.response")}>{`{
   "code": 200,
   "data": {
-    "columns": ["source", "visitors", "bounce_rate"],
+    "columns": ["name", "bounce_rate", "visitors"],
     "data": [
-      { "source": "Google",  "visitors": 5820, "bounce_rate": 38.2 },
-      { "source": "Direct",  "visitors": 3140, "bounce_rate": 45.1 },
-      { "source": "Twitter", "visitors": 1280, "bounce_rate": 52.7 }
+      { "name": "Google",  "visitors": 5820, "bounce_rate": 38.2 },
+      { "name": "Direct",  "visitors": 3140, "bounce_rate": 45.1 },
+      { "name": "Twitter", "visitors": 1280, "bounce_rate": 52.7 }
     ],
     "total_rows": 25
   }
@@ -1026,7 +1026,7 @@ zenstats('Download', {
     "dimensions": ["event:page", "visit:country"]
   }'
 // Each row includes columns for every requested dimension:
-// { "page": "/pricing", "country": "US", "visitors": 421, "total_revenue": 1290.50 }`}</CodeBlock>
+// { "page": "/pricing", "country": "United States", "visitors": 421, "total_revenue": 1290.50 }`}</CodeBlock>
             <CodeBlock label={t("docs.labels.response")}>{`{
   "code": 200,
   "data": {
@@ -1041,10 +1041,10 @@ zenstats('Download', {
             <CodeBlock label={t("docs.labels.response")}>{`{
   "code": 200,
   "data": {
-    "columns": ["source", "visitors", "pageviews", "bounce_rate"],
+    "columns": ["name", "pageviews", "visitors", "bounce_rate"],
     "data": [
-      { "source": "Google", "visitors": 5820, "pageviews": 18400, "bounce_rate": 32.1 },
-      { "source": "Direct", "visitors": 3140, "pageviews": 10200, "bounce_rate": 45.1 }
+      { "name": "Google", "visitors": 5820, "pageviews": 18400, "bounce_rate": 32.1 },
+      { "name": "Direct", "visitors": 3140, "pageviews": 10200, "bounce_rate": 45.1 }
     ],
     "total_rows": 12
   }

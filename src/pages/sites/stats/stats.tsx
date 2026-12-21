@@ -63,15 +63,14 @@ import type {
 import AggregateStats from "./components/aggregate-stats";
 import MainGraph from "./components/main-graph";
 import BreakdownTable from "./components/breakdown-table";
+import StatsError from "./components/stats-error";
 import CurrentVisitorsComponent from "./components/current-visitors";
 import FilterBar from "./components/filter-bar";
 import FilterMenu from "./components/filter-menu";
 import CustomQuery from "./components/custom-query";
 import PinnedPanels from "./components/pinned-panels";
-import DimensionSettings, {
-  type DimensionConfig,
-  getDefaultDimensions,
-} from "./components/dimension-settings";
+import DimensionSettings from "./components/dimension-settings";
+import { getDefaultDimensions, type DimensionConfig } from "./components/dimensions";
 import GoalsPanel from "./components/goals-panel";
 import PropertiesPanel from "./components/properties-panel";
 import FunnelsPanel from "./components/funnels-panel";
@@ -86,7 +85,6 @@ const shortDateFormat = i18n.language === 'zh-CN' ? "MM月DD日" : "MM-DD";
 const DIMENSION_ICONS: Record<string, React.ReactNode> = {
   source: <Globe className="h-4 w-4" />,
   referrer: <Link className="h-4 w-4" />,
-  medium: <Tag className="h-4 w-4" />,
   utm_source: <Link className="h-4 w-4" />,
   utm_medium: <Tag className="h-4 w-4" />,
   utm_campaign: <Target className="h-4 w-4" />,
@@ -206,7 +204,7 @@ export default function StatsPage() {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [selectdOptionName, setSelectdOptionName] = useState<string>(t('stats.period.today'));
   const [sites, setSites] = useState<Site[]>([]);
-  const [hasAccess, setHasAccess] = useState<'loading' | 'granted' | 'no_access' | 'not_verified'>('loading');
+  const [hasAccess, setHasAccess] = useState<'loading' | 'failed' | 'granted' | 'no_access' | 'not_verified'>('loading');
   const [activeCategoryTab, setActiveCategoryTab] = useState<string>("traffic");
   const [activePanel, setActivePanel] = useState<"stats" | "goals" | "properties" | "funnels" | "user-flows" | "custom-query">("stats");
 
@@ -271,7 +269,7 @@ export default function StatsPage() {
         label: labelByKey.get(d.key) ?? d.label,
       }))
     );
-  }, [i18n.language]);
+  }, [t]);
 
   const [query, setQuery] = useState<StatsRequest>({
     period: "day",
@@ -317,34 +315,34 @@ export default function StatsPage() {
   const api = useMemo(
     () => ({
       // New aggregate API (replaces /top_stats)
-      getAggregate: async (dateRange: StatsRequest) => {
-        const { metrics: _metrics, ...params } = dateRange;
+      getAggregate: async (dateRange: StatsRequest, signal?: AbortSignal) => {
+        const params = { ...dateRange, metrics: undefined };
         const response = await axios.get<BaseResponse<AggregateResponse>>(
           "/stats/" + domain + "/aggregate",
-          { params },
+          { params, signal, timeout: 30000 },
         );
         return response.data;
       },
       // New main-graph API (replaces /curve)
-      getMainGraph: async (dateRange: StatsRequest) => {
+      getMainGraph: async (dateRange: StatsRequest, signal?: AbortSignal) => {
         const response = await axios.get<BaseResponse<MainGraphPoint[]>>(
           "/stats/" + domain + "/main-graph",
-          { params: dateRange },
+          { params: dateRange, signal, timeout: 30000 },
         );
         return response.data;
       },
-      getCurrentVisitors: async (dateRange: StatsRequest) => {
+      getCurrentVisitors: async (dateRange: StatsRequest, signal?: AbortSignal) => {
         const response = await axios.get<BaseResponse<CurrentVisitorsType>>(
           "/stats/" + domain + "/current-visitors",
-          { params: dateRange },
+          { params: dateRange, signal, timeout: 30000 },
         );
         return response.data;
       },
       // Breakdown API (unified for all dimensions)
-      getBreakdown: async (dateRange: StatsRequest) => {
+      getBreakdown: async (dateRange: StatsRequest, signal?: AbortSignal) => {
         const response = await axios.get<BaseResponse<BreakdownResponse>>(
           "/stats/" + domain + "/breakdown",
-          { params: dateRange },
+          { params: dateRange, signal, timeout: 30000 },
         );
         return response.data;
       },
@@ -353,7 +351,9 @@ export default function StatsPage() {
         const response = await axios.get("/stats/" + domain + "/export", {
           params: dateRange,
           responseType: "blob",
+          timeout: 60000,
         });
+        if (!response.data.type?.startsWith("text/csv")) throw new Error("Invalid CSV response");
         return response.data;
       },
       // Suggestions for filter autocomplete (prop keys and values)
@@ -371,10 +371,11 @@ export default function StatsPage() {
         return response.data;
       },
       // V2 unified query API (POST)
-      queryV2: async (req: QueryV2Request) => {
+      queryV2: async (req: QueryV2Request, signal?: AbortSignal) => {
         const response = await axios.post<BaseResponse<QueryV2Response>>(
           "/v2/query/" + domain,
           req,
+          { signal, timeout: 30000 },
         );
         return response.data;
       },
@@ -391,8 +392,8 @@ export default function StatsPage() {
         );
         return response.data.data;
       },
-      getSiteList: async () => {
-        const response = await axios.get<BaseResponse<Site[]>>("/sites");
+      getSiteList: async (signal: AbortSignal) => {
+        const response = await axios.get<BaseResponse<Site[]>>("/sites", { signal, timeout: 30000 });
         return response.data;
       },
     }),
@@ -613,10 +614,14 @@ export default function StatsPage() {
     }
   }, [handleChangeOption, selectedDateRange]);
 
+  const [siteAttempt, setSiteAttempt] = useState(0);
   useEffect(() => {
+    const controller = new AbortController();
+    setHasAccess("loading");
     const fetchSiteList = async () => {
       try {
-        const response = await api.getSiteList();
+        const response = await api.getSiteList(controller.signal);
+        if (controller.signal.aborted) return;
         if (response.data) {
           setSites(response.data);
           const found = response.data.some((site) => site.domain === domain);
@@ -626,13 +631,16 @@ export default function StatsPage() {
             const verified = response.data.some((site) => site.domain === domain && site.is_verified);
             setHasAccess(verified ? 'granted' : 'not_verified');
           }
+        } else {
+          setHasAccess("failed");
         }
-      } catch (error) {
-        console.error("Failed to fetch site list:", error);
+      } catch {
+        if (!controller.signal.aborted) setHasAccess("failed");
       }
     };
     fetchSiteList();
-  }, [domain, api]);
+    return () => controller.abort();
+  }, [domain, api, siteAttempt]);
 
   const handleSelectdOptionName = () => {
     const q = qs.parse(window.location.search, { ignoreQueryPrefix: true });
@@ -844,6 +852,7 @@ export default function StatsPage() {
     }
   }, [activeCategories, activeCategoryTab]);
 
+  if (hasAccess === 'failed') return <StatsError retry={() => setSiteAttempt((n) => n + 1)} />;
   if (hasAccess === 'no_access') return <Forbidden />;
 
   if (hasAccess === 'not_verified') {
@@ -950,7 +959,6 @@ export default function StatsPage() {
             {/* Current visitors */}
             <CurrentVisitorsComponent
               domain={domain!}
-              query={{ period: "realtime" }}
               api={api.getCurrentVisitors}
             />
 
@@ -1015,8 +1023,7 @@ export default function StatsPage() {
                       }));
                     } else {
                       setQuery((q) => {
-                        const { compare, compare_from, compare_to, ...rest } = q as any;
-                        return { ...rest, refresh: new Date() };
+                        return { ...q, compare: undefined, compare_from: undefined, compare_to: undefined, refresh: new Date() };
                       });
                     }
                     return next;
@@ -1371,7 +1378,8 @@ export default function StatsPage() {
                         title={dim.label}
                         keyName={dim.label}
                         limit={50}
-                        query={{ ...query, property: dim.property }}
+                        query={query}
+                        property={dim.property}
                         setQuery={setQuery}
                         onAddFilter={handleAddFilter}
                         api={api.getBreakdown}

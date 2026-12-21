@@ -17,7 +17,7 @@ const ignoreMsgs = [
     'the refresh token has expired'
 ]
 
-let requestList: Array<() => void> = []
+let refreshing: Promise<void> | undefined
 
 // 同一错误文案在短时间内只提示一次：站点列表等页面会并发几十个请求，
 // 后端不可用时不应弹出几十个相同的 toast。
@@ -30,7 +30,6 @@ export function notifyError(message: string) {
     recentToasts.set(message, now)
     toast.error(message)
 }
-let isRefreshToken = false
 // 请求白名单，无须token的接口
 const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true'; // Set VITE_USE_MOCK=true to enable mock mode
 
@@ -141,13 +140,15 @@ api.interceptors.request.use(
 // response 拦截器
 api.interceptors.response.use(
     async (response: AxiosResponse<BaseResponse>) => {
-        // 二进制响应（blob / file download）直接放行
-        if (response.config.responseType === 'blob' || response.config.responseType === 'arraybuffer') {
-            return response;
+        const { status } = response;
+        let data = response.data;
+        if (response.config.responseType === 'arraybuffer') return response;
+        if (response.config.responseType === 'blob') {
+            if (!response.headers['content-type']?.includes('json')) return response;
+            // A download can still be a JSON error (including token expiry).
+            const blob = response.data as unknown as Blob;
+            data = JSON.parse(await blob.text());
         }
-
-        const { data: originalData, status } = response;
-        const data = originalData;
 
         if (status === 500) {
             await handleError();
@@ -167,48 +168,16 @@ api.interceptors.response.use(
         if (ignoreMsgs.indexOf(msg) !== -1) {
             return Promise.reject(msg);
         } else if (code === 430) {
-            if (!isRefreshToken) {
-                isRefreshToken = true;
-
-                if (!localStorage.getItem("refreshToken")) {
-                    await handleAuthorized();
-                    return Promise.reject(i18n.t('common.authFailed'));
-                }
-                try {
-                    const refreshTokenRes = await refreshToken();
-                    if (refreshTokenRes.data.code === 200) {
-                        localStorage.setItem('token', refreshTokenRes.data.data);
-                        const newConfig = { ...response.config };
-                        newConfig.headers!.Authorization = 'Bearer ' + localStorage.getItem('token');
-                        requestList.forEach((cb) => {
-                            cb();
-                        });
-                        requestList = [];
-                        return api(newConfig);
-                    } else {
-                        await handleAuthorized();
-                        return Promise.reject(i18n.t('common.authFailed'));
-                    }
-                } catch {
-                    requestList.forEach((cb) => {
-                        cb();
-                    });
-                    await handleAuthorized();
-                    return Promise.reject(i18n.t('common.authFailed'));
-                } finally {
-                    requestList = [];
-                    isRefreshToken = false;
-                }
-            } else {
-                // 添加到队列，等待刷新获取到新的令牌
-                return new Promise((resolve) => {
-                    requestList.push(() => {
-                        const newConfig = { ...response.config };
-                        newConfig.headers!.Authorization = 'Bearer ' + localStorage.getItem("token");
-                        api(newConfig).then(resolve);
-                    });
-                });
+            const config = response.config as InternalAxiosRequestConfig & { retried?: boolean };
+            if (config.retried || !localStorage.getItem('refreshToken')) {
+                return handleAuthorized();
             }
+            if (!refreshing) {
+                refreshing = refreshToken().finally(() => { refreshing = undefined; });
+            }
+            await refreshing;
+            config.retried = true;
+            return api(config);
         } else if (code === 500) {
             await handleError();
             return Promise.reject(i18n.t('common.serverError'));
@@ -247,13 +216,29 @@ api.interceptors.response.use(
 
 // 刷新令牌通过 POST body 发送，避免长效令牌进入网关/后端访问日志与浏览器历史
 const refreshToken = async () => {
-    return await api.post('/auth/refresh', { refresh_token: localStorage.getItem('refreshToken') })
+    const refresh = localStorage.getItem('refreshToken');
+    // Use a separate client so an expired refresh cannot wait on itself.
+    try {
+        const { data } = await axios.post<BaseResponse<string>>('/api/auth/refresh',
+            { refresh_token: refresh }, { timeout: 15000 });
+        if (refresh !== localStorage.getItem('refreshToken')) throw new Error('Session changed');
+        if ([401, 403, 431].includes(data?.code)) return handleAuthorized();
+        if (data?.code !== 200 || typeof data.data !== 'string' || !data.data) {
+            throw new Error(i18n.t('common.serverError'));
+        }
+        localStorage.setItem('token', data.data);
+    } catch (err) {
+        if (refresh === localStorage.getItem('refreshToken')) {
+            notifyError(i18n.t(axios.isAxiosError(err) && !err.response ? 'common.networkError' : 'common.serverError'));
+        }
+        throw err;
+    }
 }
 
 const handleAuthorized = () => {
     // 如果已经到重新登录页面则不进行弹窗提示
     if (window.location.href.includes('login')) {
-        return
+        return Promise.reject(new Error(i18n.t('common.authFailed')))
     }
     // 清理全部鉴权字段，包括子账号专属键（user_type/permissions/role/sub_account_id 等），
     // 避免停用/降权的子账号登出后残留状态影响下次登录的权限判断。

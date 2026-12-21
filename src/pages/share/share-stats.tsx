@@ -63,10 +63,11 @@ export default function ShareStatsPage({ domain, slug, linkName, shareToken, onA
   }, [period, refresh]);
 
   // 分享标识使用查询参数，短期 Token 使用请求头；统一处理统计接口的认证过期。
-  const getStats = useCallback(async <T,>(endpoint: string, params: StatsRequest) => {
+  const getStats = useCallback(async <T,>(endpoint: string, params: StatsRequest, signal?: AbortSignal) => {
     try {
       const res = await axios.get<BaseResponse<T>>(`/stats/${domain}/${endpoint}`, {
         params: { ...params, slug },
+        signal, timeout: 30000,
         ...(shareToken ? { headers: { "X-Shared-Link-Token": shareToken } } : {}),
       });
       if (res.status === 401 || res.data.code === 401) {
@@ -83,18 +84,18 @@ export default function ShareStatsPage({ domain, slug, linkName, shareToken, onA
   }, [domain, slug, shareToken, onAuthExpired]);
 
   const api = useMemo(() => ({
-    getAggregate: async (q: StatsRequest) => {
-      const { metrics: _m, ...params } = q;
-      return getStats<AggregateResponse>("aggregate", params);
+    getAggregate: async (q: StatsRequest, signal?: AbortSignal) => {
+      const params = { ...q, metrics: undefined };
+      return getStats<AggregateResponse>("aggregate", params, signal);
     },
-    getMainGraph: async (q: StatsRequest) => {
-      return getStats<MainGraphPoint[]>("main-graph", q);
+    getMainGraph: async (q: StatsRequest, signal?: AbortSignal) => {
+      return getStats<MainGraphPoint[]>("main-graph", q, signal);
     },
-    getCurrentVisitors: async (q: StatsRequest) => {
-      return getStats<CurrentVisitors>("current-visitors", q);
+    getCurrentVisitors: async (q: StatsRequest, signal?: AbortSignal) => {
+      return getStats<CurrentVisitors>("current-visitors", q, signal);
     },
-    getBreakdown: async (q: StatsRequest) => {
-      return getStats<BreakdownResponse>("breakdown", q);
+    getBreakdown: async (q: StatsRequest, signal?: AbortSignal) => {
+      return getStats<BreakdownResponse>("breakdown", q, signal);
     },
   }), [getStats]);
 
@@ -120,7 +121,6 @@ export default function ShareStatsPage({ domain, slug, linkName, shareToken, onA
           <div className="flex items-center gap-2.5 shrink-0">
             <CurrentVisitorsComponent
               domain={domain}
-              query={query}
               api={api.getCurrentVisitors}
             />
             <DropdownMenu>
@@ -164,7 +164,7 @@ export default function ShareStatsPage({ domain, slug, linkName, shareToken, onA
             api={api.getAggregate}
           />
           <MainGraph
-            query={{ ...query, metrics: activeMetric }}
+            query={query}
             activeMetric={activeMetric}
             onMetricChange={setActiveMetric}
             api={api.getMainGraph}

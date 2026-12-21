@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { BaseResponse } from "@utils/axios";
+import { useMemo } from "react";
+import { useStatsRequest, type StatsApi } from "./use-stats-request";
+import StatsError from "./stats-error";
 import type {
   StatsRequest,
   AggregateResponse,
@@ -14,7 +15,7 @@ interface AggregateStatsProps {
   query: StatsRequest;
   activeMetric: string;
   onMetricChange: (metric: string) => void;
-  api: (dateRange: StatsRequest) => Promise<BaseResponse<AggregateResponse>>;
+  api: StatsApi<AggregateResponse>;
 }
 
 interface StatCardProps {
@@ -133,8 +134,7 @@ export default function AggregateStats({
   api,
 }: AggregateStatsProps) {
   const { t } = useTranslation();
-  const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<AggregateResponse | null>(null);
+  const { data, loading, failed, retry } = useStatsRequest(api, query, query.refresh !== undefined);
 
   const METRIC_CONFIG: Record<string, { label: string; isPercent?: boolean }> = useMemo(() => ({
     visitors: { label: t('stats.metrics.visitors') },
@@ -148,25 +148,7 @@ export default function AggregateStats({
     exit_rate: { label: t('stats.metrics.exitRate'), isPercent: true },
   }), [t]);
 
-  const fetchData = useCallback(async () => {
-    try {
-      setLoading(true);
-      const result = await api(query);
-      if (result.data) {
-        setData(result.data);
-      }
-    } catch (error) {
-      console.error(error);
-    } finally {
-      setLoading(false);
-    }
-  }, [api, query]);
-
-  useEffect(() => {
-    if (query.refresh !== undefined) {
-      fetchData();
-    }
-  }, [fetchData, query.refresh]);
+  if (failed) return <StatsError retry={retry} />;
 
   if (loading) {
     return (

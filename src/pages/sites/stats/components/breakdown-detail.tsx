@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
-import type { BaseResponse } from "@utils/axios";
+import { useEffect, useMemo, useState } from "react";
+import { useStatsRequest, type StatsApi } from "./use-stats-request";
+import StatsError from "./stats-error";
 import type { StatsRequest, BreakdownResponse } from "@/pages/sites/types/interfaces";
 import {
   Dialog,
@@ -14,10 +15,11 @@ import { useTranslation } from "react-i18next";
 
 interface BreakdownDetailDialogProps {
   open: boolean;
+  firstPage: BreakdownResponse | null;
   onOpenChange: (open: boolean) => void;
   title: string;
   query: StatsRequest;
-  api: (dateRange: StatsRequest) => Promise<BaseResponse<BreakdownResponse>>;
+  api: StatsApi<BreakdownResponse>;
   exportApi?: (dateRange: StatsRequest) => Promise<Blob>;
   onFilterClick?: (value: string) => void;
 }
@@ -26,6 +28,7 @@ const PAGE_SIZE = 50;
 
 export default function BreakdownDetailDialog({
   open,
+  firstPage,
   onOpenChange,
   title,
   query,
@@ -34,50 +37,20 @@ export default function BreakdownDetailDialog({
   onFilterClick,
 }: BreakdownDetailDialogProps) {
   const { t } = useTranslation();
-  const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<BreakdownResponse | null>(null);
   const [page, setPage] = useState(1);
-  const [totalCount, setTotalCount] = useState<number | null>(null);
-
-  const fetchData = useCallback(async (p: number) => {
-    try {
-      setLoading(true);
-      const request: StatsRequest = {
-        ...query,
-        limit: PAGE_SIZE,
-        page: p,
-        refresh: undefined,
-      };
-      const result = await api(request);
-      if (result.data) {
-        setData(result.data);
-        // Use server-provided total_rows when available
-        if (result.data.total_rows !== undefined && result.data.total_rows > 0) {
-          setTotalCount(result.data.total_rows);
-        } else if (result.data.data.length < PAGE_SIZE) {
-          setTotalCount((p - 1) * PAGE_SIZE + result.data.data.length);
-        } else {
-          setTotalCount(null); // full page, unknown total
-        }
-      }
-    } catch (error) {
-      console.error(error);
-    } finally {
-      setLoading(false);
-    }
-  }, [api, query]);
-
+  const [exportFailed, setExportFailed] = useState(false);
   useEffect(() => {
-    if (open) {
-      setPage(1);
-      fetchData(1);
-    }
-  }, [open, fetchData]);
+    setPage(1);
+    setExportFailed(false);
+  }, [query, open]);
 
-  const handlePageChange = (newPage: number) => {
-    setPage(newPage);
-    fetchData(newPage);
-  };
+  const request = useMemo(() => ({ ...query, limit: PAGE_SIZE, page }), [query, page]);
+  const cached = page === 1 ? firstPage : null;
+  const result = useStatsRequest(api, request, open && !cached);
+  const { loading, failed, retry } = result;
+  const data = cached ?? result.data;
+  const totalCount = data?.total_rows ?? (data && data.data.length < PAGE_SIZE
+    ? (page - 1) * PAGE_SIZE + data.data.length : null);
 
   const getDateLabel = () => {
     const d = query.date;
@@ -88,6 +61,7 @@ export default function BreakdownDetailDialog({
 
   const handleExportCSV = async () => {
     if (!exportApi) return;
+    setExportFailed(false);
     try {
       const blob = await exportApi(query);
       const url = URL.createObjectURL(blob);
@@ -98,8 +72,8 @@ export default function BreakdownDetailDialog({
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error(error);
+    } catch {
+      setExportFailed(true);
     }
   };
 
@@ -141,7 +115,8 @@ export default function BreakdownDetailDialog({
 
         {/* Table content */}
         <div className="flex-1 overflow-auto">
-          {loading ? (
+          {exportFailed && <p role="alert" className="p-3 text-sm text-destructive">{t("common.fetchFailed")}</p>}
+          {failed ? <StatsError retry={retry} /> : loading ? (
             <div className="p-6 space-y-3">
               {Array.from({ length: 10 }).map((_, i) => (
                 <div key={i} className="flex items-center justify-between">
@@ -194,7 +169,7 @@ export default function BreakdownDetailDialog({
                           >
                             {isFirstCol && onFilterClick ? (
                               <button
-                                onClick={() => onFilterClick(keyValue)}
+                                onClick={() => onFilterClick(String(row.filter_value ?? keyValue))}
                                 className="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors max-w-[300px] truncate inline-block text-left"
                                 title={keyValue}
                               >
@@ -230,7 +205,7 @@ export default function BreakdownDetailDialog({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => handlePageChange(page - 1)}
+              onClick={() => setPage(page - 1)}
               disabled={page <= 1 || loading}
               className="h-8 px-2"
             >
@@ -242,8 +217,8 @@ export default function BreakdownDetailDialog({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => handlePageChange(page + 1)}
-              disabled={loading || (data?.data.length ?? 0) < PAGE_SIZE}
+              onClick={() => setPage(page + 1)}
+              disabled={loading || !data || (totalCount !== null && page * PAGE_SIZE >= totalCount)}
               className="h-8 px-2"
             >
               <ChevronRight className="h-4 w-4" />
