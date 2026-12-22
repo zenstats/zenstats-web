@@ -38,7 +38,7 @@
       "title": "Collection quality",
       "description": "Follow events from reception to storage. Refreshes every 5 seconds.",
       "refresh": "Refresh",
-      "scope": "Counters since this instance started and trends for the last 60 minutes. Restarting resets them; multiple instances are not aggregated.",
+      "scope": "One instance only. Totals and trends reset on restart. Disk inventory persists, so recoveries can include batches from earlier runs.",
       "instanceChanged": "The responding instance changed or restarted. Data below belongs to the current instance. Use a fixed instance when investigating a deployment with multiple replicas.",
       "loadFailed": "Could not load collection quality. Displayed data may be stale. Check the connection and refresh.",
       "instance": "Instance",
@@ -48,7 +48,8 @@
       "counters": {
         "received": "Events received",
         "accepted": "Queued",
-        "persisted": "Event writes confirmed",
+        "persisted": "Direct writes",
+        "events_spool_recovered": "Recovered",
         "filtered": "Filtered by rules",
         "rejected": "Rejected before admission",
         "failed": "Processing or write failures",
@@ -66,8 +67,43 @@
         "buffered": "Buffered",
         "writing": "Writing"
       },
-      "trend": "Last 60 minutes · events per minute",
-      "writers": "Writer status",
+      "trend": "Last 60 minutes · events by minute of outcome or recovery",
+      "writers": "Writes and recovery",
+      "health": {
+        "title": "Recovery status and alerts",
+        "delayed": "Event processing delay exceeds 60 seconds.",
+        "usage": "Used / limit (including isolation)",
+        "wait": "Oldest pending batch",
+        "warning": "Warning",
+        "critical": "Critical",
+        "nearFull": "Recovery storage is at least 80% full.",
+        "full": "Storage is full or a recent save exceeded capacity.",
+        "backlog": "The first pending batch has waited over 5 minutes.",
+        "cleanup": "Replay paused: confirmed batch cleanup failed.",
+        "replay": "The current batch failed to replay and will be retried.",
+        "unknown": "Unconfirmed writes were not retained in the last 5 minutes.",
+        "dropped": "Confirmed drops in the last 5 minutes.",
+        "unavailable": "Recovery storage failed to initialize."
+      },
+      "recovery": {
+        "current": "Current inventory",
+        "totals": "Since startup",
+        "storage": "Recovery storage",
+        "enabled": "Enabled",
+        "disabled": "Disabled",
+        "unavailable": "Unavailable",
+        "pending": "Awaiting replay",
+        "isolated": "Isolated for review",
+        "recovered_rows": "Recovered",
+        "newIsolated": "Newly isolated",
+        "unknown_unretained_rows": "Unknown (not retained)",
+        "confirmed_dropped_rows": "Confirmed drops",
+        "batches": "Batches: {{value}}",
+        "rows": "Rows: {{value}}",
+        "parseable": "Parseable rows: {{value}}",
+        "cleanup": "Replay paused: confirmed batch awaiting file cleanup",
+        "unreadable": "Incomplete batches: {{value}}"
+      },
       "table": "Data",
       "tables": {
         "events": "Events",
@@ -76,7 +112,7 @@
       "writer": {
         "queued_rows": "Queued rows",
         "inflight_rows": "Inflight rows",
-        "written_rows": "Confirmed rows",
+        "written_rows": "Direct rows",
         "failed_rows": "Unconfirmed rows",
         "retry_attempts": "Retries"
       },
@@ -117,7 +153,10 @@
         "processing_panic": "Event processing exception",
         "buffer_closed": "Write buffer closed",
         "buffer_full": "Write buffer full",
-        "write_failed": "Batch write not confirmed"
+        "write_failed": "Write unconfirmed, not retained",
+        "spooled_for_retry": "Write unconfirmed, retained for replay",
+        "preflight_isolated": "Preflight rejected, original isolated",
+        "preflight_dropped": "Preflight rejected, not retained"
       }
     },
     "dashboardPage": {
