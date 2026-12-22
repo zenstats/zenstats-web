@@ -38,7 +38,7 @@
       "title": "采集质量",
       "description": "查看事件从接收到写入的处理情况，每 5 秒自动刷新。",
       "refresh": "刷新",
-      "scope": "当前实例的启动累计数据和最近 60 分钟趋势。重启后清零；多个实例的数据不自动合并。",
+      "scope": "仅显示当前实例。重启后累计值和趋势清零，磁盘存量保留。已恢复包含重启前遗留的批次。",
       "instanceChanged": "实例已切换或服务已重启。下面显示当前实例的数据；多实例部署请固定访问实例进行排查。",
       "loadFailed": "采集质量加载失败，已显示的数据可能过期。请检查连接后刷新。",
       "instance": "实例",
@@ -48,7 +48,8 @@
       "counters": {
         "received": "收到事件",
         "accepted": "已入队",
-        "persisted": "事件写入已确认",
+        "persisted": "直接入库",
+        "events_spool_recovered": "已恢复",
         "filtered": "按规则过滤",
         "rejected": "接收前拒绝",
         "failed": "处理或写入失败",
@@ -66,8 +67,43 @@
         "buffered": "等待写入",
         "writing": "写入中"
       },
-      "trend": "最近 60 分钟 · 每分钟事件数",
-      "writers": "写入状态",
+      "trend": "最近 60 分钟 · 按处理结果或补写确认时间统计每分钟事件数",
+      "writers": "写入与补写状态",
+      "health": {
+        "title": "补写状态与告警",
+        "delayed": "事件处理等待已超过 60 秒。",
+        "usage": "已用 / 限额（含隔离）",
+        "wait": "最早待补写批次已等待",
+        "warning": "预警",
+        "critical": "严重",
+        "nearFull": "补写存储已使用至少 80%。",
+        "full": "补写存储已满或近期因容量限制拒绝保存。",
+        "backlog": "首批待补写数据已等待超过 5 分钟。",
+        "cleanup": "已确认批次清理失败，补写暂停。",
+        "replay": "当前批次补写失败，等待重试。",
+        "unknown": "最近 5 分钟有写入结果未知且未留盘的数据。",
+        "dropped": "最近 5 分钟有确认丢弃的数据。",
+        "unavailable": "补写存储初始化失败。"
+      },
+      "recovery": {
+        "current": "当前存量",
+        "totals": "本实例累计",
+        "storage": "补写存储",
+        "enabled": "已启用",
+        "disabled": "未启用",
+        "unavailable": "不可用",
+        "pending": "待补写",
+        "isolated": "隔离待处理",
+        "recovered_rows": "已恢复",
+        "newIsolated": "新增隔离",
+        "unknown_unretained_rows": "未知结果（未留盘）",
+        "confirmed_dropped_rows": "确认丢弃",
+        "batches": "{{value}} 批",
+        "rows": "{{value}} 行",
+        "parseable": "可解析：{{value}} 行",
+        "cleanup": "补写暂停：已确认批次的文件清理失败",
+        "unreadable": "{{value}} 批无法完整解析"
+      },
       "table": "数据类型",
       "tables": {
         "events": "事件数据",
@@ -76,7 +112,7 @@
       "writer": {
         "queued_rows": "待写入行",
         "inflight_rows": "在途行",
-        "written_rows": "确认写入行",
+        "written_rows": "直接入库行",
         "failed_rows": "未确认写入行",
         "retry_attempts": "重试次数"
       },
@@ -117,7 +153,10 @@
         "processing_panic": "事件处理异常",
         "buffer_closed": "写缓冲已关闭",
         "buffer_full": "写缓冲已满",
-        "write_failed": "批量写入未获成功确认"
+        "write_failed": "写入结果未知，未留盘",
+        "spooled_for_retry": "写入未确认，已留盘待补写",
+        "preflight_isolated": "预检未通过，已隔离原件",
+        "preflight_dropped": "预检未通过，未能留盘"
       }
     },
     "dashboardPage": {
